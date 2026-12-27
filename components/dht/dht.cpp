@@ -133,10 +133,12 @@ void DHT::finish_failed_cycle_(ReadStatus status, uint8_t attempt) {
       this->consecutive_timeout_cycles_++;
 
     ESP_LOGW(TAG,
-             "GPIO%u DHT timeout cycle %u/%u - keeping previous values",
+             "GPIO%u DHT timeout cycle %u/%u stage=%s bit=%u - keeping previous values",
              static_cast<unsigned>(this->t_pin_->get_pin()),
              static_cast<unsigned>(this->consecutive_timeout_cycles_),
-             static_cast<unsigned>(OFFLINE_AFTER_TIMEOUT_CYCLES));
+             static_cast<unsigned>(OFFLINE_AFTER_TIMEOUT_CYCLES),
+             timeout_stage_str(this->dht_stable_.getTimeoutStage()),
+             static_cast<unsigned>(this->dht_stable_.getTimeoutBit()));
 
     if (this->consecutive_timeout_cycles_ >= OFFLINE_AFTER_TIMEOUT_CYCLES) {
       this->sensor_offline_ = true;
