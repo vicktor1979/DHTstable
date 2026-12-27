@@ -45,6 +45,14 @@ class DHT final : public PollingComponent {
   // the retry, as in DHTNEW.
   static constexpr uint8_t OFFLINE_AFTER_TIMEOUT_CYCLES = 3;
 
+  // Offline revival attempt (DHTNEW powerDown/powerUp style): every few
+  // failed offline probes, hold DATA low for a while, release it, let the
+  // sensor settle, then probe again. The supply stays connected, so this
+  // cannot reset a truly locked-up sensor, but some recover from it.
+  static constexpr uint8_t REVIVAL_EVERY_OFFLINE_PROBES = 3;
+  static constexpr uint32_t REVIVAL_HOLD_LOW_MS = 1000;
+  static constexpr uint32_t REVIVAL_SETTLE_MS = 2000;
+
   enum class ReadStatus : uint8_t {
     OK = 0,
     TIMEOUT,
@@ -54,6 +62,7 @@ class DHT final : public PollingComponent {
   };
 
   void drive_data_idle_high_();
+  void start_offline_revival_();
   void read_attempt_(uint8_t attempt);
   void publish_reading_(float temperature, float humidity, uint8_t attempt);
   void finish_failed_cycle_(ReadStatus status, uint8_t attempt);
@@ -69,6 +78,7 @@ class DHT final : public PollingComponent {
   bool sensor_offline_{false};
 
   uint8_t consecutive_timeout_cycles_{0};
+  uint8_t offline_probe_count_{0};
 
   DHTStable dht_stable_;
 };

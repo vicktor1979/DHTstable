@@ -85,6 +85,30 @@ void DHT::update() {
   this->read_attempt_(1);
 }
 
+void DHT::start_offline_revival_() {
+  ESP_LOGI(TAG,
+           "GPIO%u DHT offline revival: holding DATA low for %lu ms",
+           static_cast<unsigned>(this->t_pin_->get_pin()),
+           static_cast<unsigned long>(REVIVAL_HOLD_LOW_MS));
+
+  this->t_pin_->digital_write(false);
+  this->t_pin_->pin_mode(gpio::FLAG_OUTPUT);
+  this->t_pin_->digital_write(false);
+
+  this->set_timeout("dht_revival_release", REVIVAL_HOLD_LOW_MS, [this]() {
+    // Release DATA back to the actively driven idle-high state.
+    this->t_pin_->digital_write(true);
+    this->t_pin_->pin_mode(gpio::FLAG_OUTPUT);
+    this->t_pin_->digital_write(true);
+
+    this->set_timeout("dht_revival_probe", REVIVAL_SETTLE_MS, [this]() {
+      ESP_LOGI(TAG, "GPIO%u DHT offline revival: probing again",
+               static_cast<unsigned>(this->t_pin_->get_pin()));
+      this->read_attempt_(1);
+    });
+  });
+}
+
 void DHT::read_attempt_(uint8_t attempt) {
   float temperature = NAN;
   float humidity = NAN;
@@ -104,18 +128,28 @@ void DHT::read_attempt_(uint8_t attempt) {
 
   if (this->sensor_offline_) {
     // One lightweight presence probe only. Keep the last known good value.
-    this->retry_in_progress_ = false;
-
     if (status == ReadStatus::TIMEOUT) {
       ESP_LOGD(TAG, "GPIO%u DHT sensor still offline - keeping previous values", static_cast<unsigned>(this->t_pin_->get_pin()));
+      this->status_set_warning();
+
+      if (++this->offline_probe_count_ >= REVIVAL_EVERY_OFFLINE_PROBES) {
+        this->offline_probe_count_ = 0;
+        // retry_in_progress_ stays true during the revival sequence so
+        // scheduled updates do not start a parallel read.
+        this->start_offline_revival_();
+      } else {
+        this->retry_in_progress_ = false;
+      }
     } else {
       // A non-timeout response means the device/data line is responding again.
+      this->retry_in_progress_ = false;
       this->sensor_offline_ = false;
       this->consecutive_timeout_cycles_ = 0;
+      this->offline_probe_count_ = 0;
       ESP_LOGI(TAG, "GPIO%u DHT sensor is responding again - leaving offline mode", static_cast<unsigned>(this->t_pin_->get_pin()));
+      this->status_set_warning();
     }
 
-    this->status_set_warning();
     return;
   }
 
@@ -172,6 +206,7 @@ void DHT::publish_reading_(float temperature, float humidity, uint8_t /*attempt*
 
   this->sensor_offline_ = false;
   this->consecutive_timeout_cycles_ = 0;
+  this->offline_probe_count_ = 0;
 
   if (this->temperature_sensor_ != nullptr)
     this->temperature_sensor_->publish_state(temperature);
