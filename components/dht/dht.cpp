@@ -29,8 +29,10 @@ void DHT::setup() {
   const bool pullup = (this->t_pin_->get_flags() & gpio::FLAG_PULLUP) != 0;
   this->dht_stable_.setPullup(pullup);
 
-  // Avoid disabling IRQs for the whole DHT transaction.
-  this->dht_stable_.setDisableIRQ(false);
+  // IRQs are disabled only while clocking in the ACK and data bits
+  // (not during the wakeup pulse), as in DHTNEW, so a WiFi interrupt
+  // cannot make the reader miss an edge mid-frame.
+  this->dht_stable_.setDisableIRQ(true);
 
   this->drive_data_idle_high_();
 }

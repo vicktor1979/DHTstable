@@ -8,6 +8,19 @@
 
 #include "DHTStable.h"
 
+namespace {
+// RAII guard: re-enables interrupts on every return path.
+struct IrqGuard {
+  explicit IrqGuard(bool disable) : active_(disable) {
+    if (active_) noInterrupts();
+  }
+  ~IrqGuard() {
+    if (active_) interrupts();
+  }
+  bool active_;
+};
+}  // namespace
+
 
 /////////////////////////////////////////////////////
 //
@@ -36,10 +49,8 @@ void DHTStable::reset()
 //  DHTLIB_ERROR_TIMEOUT
 int DHTStable::read11(uint8_t pin)
 {
-  //  READ VALUES
-  if (_disableIRQ) noInterrupts();
+  //  READ VALUES (IRQ handling is inside _readSensor)
   int rv = _readSensor(pin, DHTLIB_DHT11_WAKEUP);
-  if (_disableIRQ) interrupts();
   if (rv != DHTLIB_OK)
   {
     _humidity    = DHTLIB_INVALID_VALUE;  //  invalid value, or is NaN preferred?
@@ -71,10 +82,8 @@ int DHTStable::read11(uint8_t pin)
 //  DHTLIB_ERROR_TIMEOUT
 int DHTStable::read(uint8_t pin)
 {
-  //  READ VALUES
-  if (_disableIRQ) noInterrupts();
+  //  READ VALUES (IRQ handling is inside _readSensor)
   int rv = _readSensor(pin, DHTLIB_DHT_WAKEUP);
-  if (_disableIRQ) interrupts();
   if (rv != DHTLIB_OK)
   {
     _humidity    = DHTLIB_INVALID_VALUE;  //  NaN preferred?
@@ -134,6 +143,11 @@ int DHTStable::_readSensor(uint8_t pin, uint8_t wakeupDelay)
   else delay(wakeupDelay);
   pinMode(pin, _pullup ? INPUT_PULLUP : INPUT);
   delayMicroseconds(40);
+
+  //  Disable IRQs only for the ACK + bit clocking section (~4 ms),
+  //  not for the wakeup pulse above. The guard re-enables them on
+  //  every return path, including timeouts.
+  IrqGuard irq_guard(_disableIRQ);
 
   //  GET ACKNOWLEDGE or TIMEOUT
   uint16_t loopCnt = DHTLIB_TIMEOUT;
