@@ -56,6 +56,7 @@ class DHT final : public PollingComponent {
     OTHER_ERROR,
   };
 
+  void drive_data_idle_high_();
   void read_attempt_(uint8_t attempt);
   void publish_reading_(float temperature, float humidity, uint8_t attempt);
   void finish_failed_cycle_(ReadStatus status, uint8_t attempt);

@@ -31,6 +31,21 @@ void DHT::setup() {
 
   // Avoid disabling IRQs for the whole DHT transaction.
   this->dht_stable_.setDisableIRQ(false);
+
+  this->drive_data_idle_high_();
+}
+
+void DHT::drive_data_idle_high_() {
+  // Hold DATA actively high between reads (as DHTNEW does) instead of
+  // leaving it as a pulled-up input. On long or bundled cables a floating
+  // line can pick up glitches that look like a start pulse to the sensor.
+  // Only drive it when the line is already high: if a stuck sensor or a
+  // short holds DATA low, do not fight it with the GPIO output stage.
+  if (!this->t_pin_->digital_read())
+    return;
+  this->t_pin_->digital_write(true);
+  this->t_pin_->pin_mode(gpio::FLAG_OUTPUT);
+  this->t_pin_->digital_write(true);
 }
 
 void DHT::dump_config() {
@@ -80,6 +95,9 @@ void DHT::read_attempt_(uint8_t attempt) {
   // In offline mode there is deliberately only one probe per update interval.
   const bool report_errors = this->sensor_offline_ || attempt >= MAX_READ_ATTEMPTS;
   const ReadStatus status = this->read_sensor_(&temperature, &humidity, report_errors);
+
+  // Whatever the outcome, return DATA to the actively driven idle state.
+  this->drive_data_idle_high_();
 
   if (status == ReadStatus::OK) {
     this->publish_reading_(temperature, humidity, attempt);
