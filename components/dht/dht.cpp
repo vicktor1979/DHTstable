@@ -9,6 +9,16 @@ namespace esphome::dht {
 
 static const char *const TAG = "dht";
 
+static const char *timeout_stage_str(DHTStable::TimeoutStage stage) {
+  switch (stage) {
+    case DHTStable::TimeoutStage::ACK_LOW: return "ack_low";
+    case DHTStable::TimeoutStage::ACK_HIGH: return "ack_high";
+    case DHTStable::TimeoutStage::BIT_LOW: return "bit_low";
+    case DHTStable::TimeoutStage::BIT_HIGH: return "bit_high";
+    default: return "none";
+  }
+}
+
 void DHT::setup() {
   // Let ESPHome apply the configured GPIO flags first.
   this->t_pin_->digital_write(true);
@@ -81,13 +91,13 @@ void DHT::read_attempt_(uint8_t attempt) {
     this->retry_in_progress_ = false;
 
     if (status == ReadStatus::TIMEOUT) {
-      ESP_LOGD(TAG, "DHT sensor still offline - keeping previous values");
+      ESP_LOGD(TAG, "GPIO%u DHT sensor still offline - keeping previous values", static_cast<unsigned>(this->t_pin_->get_pin()));
     } else {
       // A non-timeout response means the device/data line is responding again.
       // Leave offline mode so the next normal update gets the full retry policy.
       this->sensor_offline_ = false;
       this->consecutive_timeout_cycles_ = 0;
-      ESP_LOGI(TAG, "DHT sensor is responding again - normal retry mode restored");
+      ESP_LOGI(TAG, "GPIO%u DHT sensor is responding again - normal retry mode restored", static_cast<unsigned>(this->t_pin_->get_pin()));
     }
 
     this->status_set_warning();
@@ -100,7 +110,8 @@ void DHT::read_attempt_(uint8_t attempt) {
 
   if (attempt < max_attempts) {
     ESP_LOGD(TAG,
-             "DHT read failed (attempt %u/%u), retrying in %lu ms",
+             "GPIO%u DHT read failed (attempt %u/%u), retrying in %lu ms",
+             static_cast<unsigned>(this->t_pin_->get_pin()),
              static_cast<unsigned>(attempt),
              static_cast<unsigned>(max_attempts),
              static_cast<unsigned long>(RETRY_DELAY_MS));
@@ -122,21 +133,24 @@ void DHT::finish_failed_cycle_(ReadStatus status, uint8_t attempt) {
       this->consecutive_timeout_cycles_++;
 
     ESP_LOGW(TAG,
-             "DHT timeout cycle %u/%u - keeping previous values",
+             "GPIO%u DHT timeout cycle %u/%u - keeping previous values",
+             static_cast<unsigned>(this->t_pin_->get_pin()),
              static_cast<unsigned>(this->consecutive_timeout_cycles_),
              static_cast<unsigned>(OFFLINE_AFTER_TIMEOUT_CYCLES));
 
     if (this->consecutive_timeout_cycles_ >= OFFLINE_AFTER_TIMEOUT_CYCLES) {
       this->sensor_offline_ = true;
       ESP_LOGW(TAG,
-               "DHT sensor appears offline - only one probe will be made per update interval");
+               "GPIO%u DHT sensor appears offline - only one probe will be made per update interval",
+               static_cast<unsigned>(this->t_pin_->get_pin()));
     }
   } else {
     // It did respond, so it is not considered physically absent.
     this->consecutive_timeout_cycles_ = 0;
 
     ESP_LOGW(TAG,
-             "DHT read failed after %u attempts - keeping previous values",
+             "GPIO%u DHT read failed after %u attempts - keeping previous values",
+             static_cast<unsigned>(this->t_pin_->get_pin()),
              static_cast<unsigned>(attempt));
   }
 
@@ -154,10 +168,11 @@ void DHT::publish_reading_(float temperature, float humidity, uint8_t attempt) {
   this->retry_in_progress_ = false;
 
   if (this->sensor_offline_) {
-    ESP_LOGI(TAG, "DHT sensor recovered");
+    ESP_LOGI(TAG, "GPIO%u DHT sensor recovered", static_cast<unsigned>(this->t_pin_->get_pin()));
   } else if (attempt > 1) {
     ESP_LOGD(TAG,
-             "DHT read succeeded on attempt %u/%u",
+             "GPIO%u DHT read succeeded on attempt %u/%u",
+             static_cast<unsigned>(this->t_pin_->get_pin()),
              static_cast<unsigned>(attempt),
              static_cast<unsigned>(MAX_READ_ATTEMPTS));
   }
@@ -208,18 +223,22 @@ DHT::ReadStatus DHT::read_sensor_(float *temperature, float *humidity, bool repo
   if (result != DHTLIB_OK) {
     if (result == DHTLIB_ERROR_TIMEOUT) {
       if (report_errors)
-        ESP_LOGW(TAG, "DHTStable timeout");
+        ESP_LOGW(TAG,
+                 "GPIO%u DHTStable timeout stage=%s bit=%u",
+                 static_cast<unsigned>(pin),
+                 timeout_stage_str(this->dht_stable_.getTimeoutStage()),
+                 static_cast<unsigned>(this->dht_stable_.getTimeoutBit()));
       return ReadStatus::TIMEOUT;
     }
 
     if (result == DHTLIB_ERROR_CHECKSUM) {
       if (report_errors)
-        ESP_LOGW(TAG, "DHTStable checksum error");
+        ESP_LOGW(TAG, "GPIO%u DHTStable checksum error", static_cast<unsigned>(pin));
       return ReadStatus::CHECKSUM;
     }
 
     if (report_errors)
-      ESP_LOGW(TAG, "DHTStable error: %d", result);
+      ESP_LOGW(TAG, "GPIO%u DHTStable error: %d", static_cast<unsigned>(pin), result);
 
     return ReadStatus::OTHER_ERROR;
   }
@@ -230,7 +249,7 @@ DHT::ReadStatus DHT::read_sensor_(float *temperature, float *humidity, bool repo
   // Never publish NaN/Inf even if the library returned DHTLIB_OK.
   if (!std::isfinite(new_temperature) || !std::isfinite(new_humidity)) {
     if (report_errors)
-      ESP_LOGW(TAG, "DHTStable returned non-finite value");
+      ESP_LOGW(TAG, "GPIO%u DHTStable returned non-finite value", static_cast<unsigned>(pin));
     return ReadStatus::INVALID_VALUE;
   }
 
@@ -238,7 +257,8 @@ DHT::ReadStatus DHT::read_sensor_(float *temperature, float *humidity, bool repo
   *humidity = new_humidity;
 
   ESP_LOGV(TAG,
-           "DHTStable read: %.2f °C, %.2f %%",
+           "GPIO%u DHTStable read: %.2f °C, %.2f %%",
+           static_cast<unsigned>(pin),
            *temperature,
            *humidity);
 

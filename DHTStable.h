@@ -18,7 +18,7 @@ const int DHTLIB_ERROR_TIMEOUT   = -2;
 const int DHTLIB_INVALID_VALUE   = -999;
 
 const int DHTLIB_DHT11_WAKEUP    = 18;
-const int DHTLIB_DHT_WAKEUP      = 1;
+const int DHTLIB_DHT_WAKEUP      = 2;
 
 
 //  max timeout is 100usec.
@@ -62,6 +62,18 @@ public:
   bool  getPullup()                { return _pullup; };
   void  setPullup(bool b)          { _pullup = b; };
 
+  enum class TimeoutStage : uint8_t
+  {
+    NONE = 0,
+    ACK_LOW,    // line stayed LOW after release / ACK low phase never ended
+    ACK_HIGH,   // line stayed HIGH: no ACK, or ACK high phase never ended
+    BIT_LOW,    // bit low phase never ended
+    BIT_HIGH,   // bit high phase never ended
+  };
+
+  TimeoutStage getTimeoutStage() const { return _timeoutStage; }
+  uint8_t      getTimeoutBit() const   { return _timeoutBit; }  // 0..39, valid for BIT_*
+
 private:
   uint8_t _bits[5];  //  buffer to receive data
   int     _readSensor(uint8_t pin, uint8_t wakeupDelay);
@@ -69,6 +81,8 @@ private:
   bool    _pullup = false;
   float   _humidity;
   float   _temperature;
+  TimeoutStage _timeoutStage = TimeoutStage::NONE;
+  uint8_t      _timeoutBit = 0;
 };
 
 

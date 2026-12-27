@@ -25,6 +25,8 @@ void DHTStable::reset()
   _humidity = 0.0;
   _disableIRQ = false;
   _pullup = false;
+  _timeoutStage = TimeoutStage::NONE;
+  _timeoutBit = 0;
 }
 
 
@@ -117,6 +119,8 @@ int DHTStable::_readSensor(uint8_t pin, uint8_t wakeupDelay)
   //  INIT BUFFERVAR TO RECEIVE DATA
   uint8_t mask = 128;
   uint8_t idx = 0;
+  _timeoutStage = TimeoutStage::NONE;
+  _timeoutBit = 0;
 
   //  EMPTY BUFFER
   for (uint8_t i = 0; i < 5; i++) _bits[i] = 0;
@@ -124,7 +128,10 @@ int DHTStable::_readSensor(uint8_t pin, uint8_t wakeupDelay)
   //  REQUEST SAMPLE
   pinMode(pin, OUTPUT);
   digitalWrite(pin, LOW);
-  delay(wakeupDelay);
+  //  DHT22 wakeup is 2 ms: use microseconds so delay(1)/delay(2) tick
+  //  alignment on ESP32 cannot shorten the start pulse below spec.
+  if (wakeupDelay < 10) delayMicroseconds(wakeupDelay * 1000U);
+  else delay(wakeupDelay);
   pinMode(pin, _pullup ? INPUT_PULLUP : INPUT);
   delayMicroseconds(40);
 
@@ -132,13 +139,21 @@ int DHTStable::_readSensor(uint8_t pin, uint8_t wakeupDelay)
   uint16_t loopCnt = DHTLIB_TIMEOUT;
   while(digitalRead(pin) == LOW)
   {
-    if (--loopCnt == 0) return DHTLIB_ERROR_TIMEOUT;
+    if (--loopCnt == 0)
+    {
+      _timeoutStage = TimeoutStage::ACK_LOW;
+      return DHTLIB_ERROR_TIMEOUT;
+    }
   }
 
   loopCnt = DHTLIB_TIMEOUT;
   while(digitalRead(pin) == HIGH)
   {
-    if (--loopCnt == 0) return DHTLIB_ERROR_TIMEOUT;
+    if (--loopCnt == 0)
+    {
+      _timeoutStage = TimeoutStage::ACK_HIGH;
+      return DHTLIB_ERROR_TIMEOUT;
+    }
   }
 
   //  READ THE OUTPUT - 40 _bits => 5 BYTES
@@ -147,7 +162,12 @@ int DHTStable::_readSensor(uint8_t pin, uint8_t wakeupDelay)
     loopCnt = DHTLIB_TIMEOUT;
     while(digitalRead(pin) == LOW)
     {
-      if (--loopCnt == 0) return DHTLIB_ERROR_TIMEOUT;
+      if (--loopCnt == 0)
+      {
+        _timeoutStage = TimeoutStage::BIT_LOW;
+        _timeoutBit = 40 - i;
+        return DHTLIB_ERROR_TIMEOUT;
+      }
     }
 
     uint32_t t = micros();
@@ -155,7 +175,12 @@ int DHTStable::_readSensor(uint8_t pin, uint8_t wakeupDelay)
     loopCnt = DHTLIB_TIMEOUT;
     while(digitalRead(pin) == HIGH)
     {
-      if (--loopCnt == 0) return DHTLIB_ERROR_TIMEOUT;
+      if (--loopCnt == 0)
+      {
+        _timeoutStage = TimeoutStage::BIT_HIGH;
+        _timeoutBit = 40 - i;
+        return DHTLIB_ERROR_TIMEOUT;
+      }
     }
 
     if ((micros() - t) > 40)
