@@ -53,18 +53,13 @@ void DHT::dump_config() {
                 "DHTStable:\n"
                 "  %sModel: %s\n"
                 "  Internal pull-up: %s\n"
-                "  Max read attempts: %u\n"
-                "  Max timeout attempts: %u\n"
-                "  Offline after timeout cycles: %u\n"
-                "  Retry delay: %lu ms",
+                "  Attempts per cycle: 1\n"
+                "  Offline after timeout cycles: %u",
                 this->is_auto_detect_ ? LOG_STR_LITERAL("Auto-detected ") : "",
                 this->model_ == DHT_MODEL_DHT11 ? LOG_STR_LITERAL("DHT11")
                                                 : LOG_STR_LITERAL("DHT22 or equivalent"),
                 ONOFF(this->t_pin_->get_flags() & gpio::FLAG_PULLUP),
-                static_cast<unsigned>(MAX_READ_ATTEMPTS),
-                static_cast<unsigned>(MAX_TIMEOUT_ATTEMPTS),
-                static_cast<unsigned>(OFFLINE_AFTER_TIMEOUT_CYCLES),
-                static_cast<unsigned long>(RETRY_DELAY_MS));
+                static_cast<unsigned>(OFFLINE_AFTER_TIMEOUT_CYCLES));
 
   LOG_PIN("  Pin: ", this->t_pin_);
   LOG_UPDATE_INTERVAL(this);
@@ -73,7 +68,7 @@ void DHT::dump_config() {
 }
 
 void DHT::update() {
-  // Do not start another measurement cycle while a retry cycle is active.
+  // Do not start another measurement cycle while one is already active.
   if (this->retry_in_progress_) {
     ESP_LOGD(TAG, "Read cycle already in progress, skipping scheduled update");
     return;
@@ -92,8 +87,9 @@ void DHT::read_attempt_(uint8_t attempt) {
   float temperature = NAN;
   float humidity = NAN;
 
-  // In offline mode there is deliberately only one probe per update interval.
-  const bool report_errors = this->sensor_offline_ || attempt >= MAX_READ_ATTEMPTS;
+  // One attempt per cycle; detailed error logging only for offline probes,
+  // the cycle log below carries the stage for normal failures.
+  const bool report_errors = this->sensor_offline_;
   const ReadStatus status = this->read_sensor_(&temperature, &humidity, report_errors);
 
   // Whatever the outcome, return DATA to the actively driven idle state.
@@ -112,38 +108,19 @@ void DHT::read_attempt_(uint8_t attempt) {
       ESP_LOGD(TAG, "GPIO%u DHT sensor still offline - keeping previous values", static_cast<unsigned>(this->t_pin_->get_pin()));
     } else {
       // A non-timeout response means the device/data line is responding again.
-      // Leave offline mode so the next normal update gets the full retry policy.
       this->sensor_offline_ = false;
       this->consecutive_timeout_cycles_ = 0;
-      ESP_LOGI(TAG, "GPIO%u DHT sensor is responding again - normal retry mode restored", static_cast<unsigned>(this->t_pin_->get_pin()));
+      ESP_LOGI(TAG, "GPIO%u DHT sensor is responding again - leaving offline mode", static_cast<unsigned>(this->t_pin_->get_pin()));
     }
 
     this->status_set_warning();
     return;
   }
 
-  // Timeout usually means no response at all. Retry it only once.
-  const uint8_t max_attempts =
-      status == ReadStatus::TIMEOUT ? MAX_TIMEOUT_ATTEMPTS : MAX_READ_ATTEMPTS;
-
-  if (attempt < max_attempts) {
-    ESP_LOGD(TAG,
-             "GPIO%u DHT read failed (attempt %u/%u), retrying in %lu ms",
-             static_cast<unsigned>(this->t_pin_->get_pin()),
-             static_cast<unsigned>(attempt),
-             static_cast<unsigned>(max_attempts),
-             static_cast<unsigned long>(RETRY_DELAY_MS));
-
-    this->set_timeout("dht_retry", RETRY_DELAY_MS, [this, attempt]() {
-      this->read_attempt_(attempt + 1);
-    });
-    return;
-  }
-
   this->finish_failed_cycle_(status, attempt);
 }
 
-void DHT::finish_failed_cycle_(ReadStatus status, uint8_t attempt) {
+void DHT::finish_failed_cycle_(ReadStatus status, uint8_t /*attempt*/) {
   this->retry_in_progress_ = false;
 
   if (status == ReadStatus::TIMEOUT) {
@@ -169,9 +146,9 @@ void DHT::finish_failed_cycle_(ReadStatus status, uint8_t attempt) {
     this->consecutive_timeout_cycles_ = 0;
 
     ESP_LOGW(TAG,
-             "GPIO%u DHT read failed after %u attempts - keeping previous values",
+             "GPIO%u DHT read failed (%s) - keeping previous values",
              static_cast<unsigned>(this->t_pin_->get_pin()),
-             static_cast<unsigned>(attempt));
+             status == ReadStatus::CHECKSUM ? "checksum" : "invalid value");
   }
 
   this->status_set_warning();
@@ -184,17 +161,11 @@ void DHT::finish_failed_cycle_(ReadStatus status, uint8_t attempt) {
   }
 }
 
-void DHT::publish_reading_(float temperature, float humidity, uint8_t attempt) {
+void DHT::publish_reading_(float temperature, float humidity, uint8_t /*attempt*/) {
   this->retry_in_progress_ = false;
 
   if (this->sensor_offline_) {
     ESP_LOGI(TAG, "GPIO%u DHT sensor recovered", static_cast<unsigned>(this->t_pin_->get_pin()));
-  } else if (attempt > 1) {
-    ESP_LOGD(TAG,
-             "GPIO%u DHT read succeeded on attempt %u/%u",
-             static_cast<unsigned>(this->t_pin_->get_pin()),
-             static_cast<unsigned>(attempt),
-             static_cast<unsigned>(MAX_READ_ATTEMPTS));
   }
 
   this->sensor_offline_ = false;

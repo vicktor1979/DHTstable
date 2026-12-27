@@ -38,15 +38,12 @@ class DHT final : public PollingComponent {
   void update() override;
 
  protected:
-  static constexpr uint8_t MAX_READ_ATTEMPTS = 3;
-  // No retry after a timeout: a second start pulse 2.2 s later may disturb
-  // a marginal sensor's internal measurement cycle and drive it into
-  // lockup. The next scheduled update is the retry.
-  static constexpr uint8_t MAX_TIMEOUT_ATTEMPTS = 1;
+  // Exactly one attempt per update cycle, whatever the error. A second
+  // start pulse shortly after a failed read may disturb a marginal
+  // sensor's internal measurement cycle, drive it into lockup, or land
+  // in sync with another sensor's read. The next scheduled update is
+  // the retry, as in DHTNEW.
   static constexpr uint8_t OFFLINE_AFTER_TIMEOUT_CYCLES = 3;
-  // Retry delay for errors where the sensor did respond (checksum etc.).
-  // Well above the DHT22 internal 2 s measurement period.
-  static constexpr uint32_t RETRY_DELAY_MS = 5000;
 
   enum class ReadStatus : uint8_t {
     OK = 0,
